@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Coffre",
-  "version": "1.0.0",
+  "version": "2.0.1",
   "description": "Gestionnaire de mots de passe local et chiffré : import CSV, remplissage sur demande, enregistrement.",
   "action": {
     "default_title": "Ouvrir le coffre",
@@ -16,7 +16,9 @@
   },
   "permissions": [
     "storage",
-    "alarms"
+    "alarms",
+    "offscreen",
+    "clipboardWrite"
   ],
   "content_scripts": [
     {

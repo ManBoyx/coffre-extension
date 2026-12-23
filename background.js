@@ -1,11 +1,24 @@
 import * as S from './lib/store.js';
-import { matchEntries, hostOf, baseDomain, sameSite, newEntry } from './lib/vault.js';
+import { matchEntries, hostOf, baseDomain, sameSite, safeToFill, newEntry, generer } from './lib/vault.js';
 
 const PENDING_TTL_MS = 2 * 60 * 1000;
 
 chrome.alarms.onAlarm.addListener((a) => {
   if (a.name === 'autolock') S.lock();
+  if (a.name === 'clip') clearClipboard();
 });
+
+// Une page web ne peut écrire dans le presse-papiers que si elle est au premier plan : on passe par un document caché de l'extension.
+async function clearClipboard() {
+  try {
+    if (!(await chrome.offscreen.hasDocument())) {
+      await chrome.offscreen.createDocument({ url: 'offscreen.html', reasons: ['CLIPBOARD'], justification: 'Effacer un mot de passe copié.' });
+    }
+    await chrome.runtime.sendMessage({ type: 'wipe-clipboard' });
+  } finally {
+    await chrome.offscreen.closeDocument().catch(() => {});
+  }
+}
 
 chrome.action.onClicked.addListener(() => {
   chrome.tabs.create({ url: chrome.runtime.getURL('vault.html') });
@@ -18,6 +31,10 @@ chrome.commands.onCommand.addListener(async (cmd) => {
 });
 
 chrome.runtime.onMessage.addListener((msg, sender, send) => {
+  if (sender.id === chrome.runtime.id && msg?.type === 'clear-clipboard-soon' && sender.url?.startsWith(chrome.runtime.getURL('vault.html'))) {
+    chrome.alarms.create('clip', { delayInMinutes: 0.5 }).then(() => send({ ok: true }), () => send({}));
+    return true;
+  }
   // Seuls les scripts de page de cette extension (onglet web) sont servis ici.
   if (sender.id !== chrome.runtime.id || !sender.tab?.url) return false;
   handle(msg, sender.tab).then(send, (e) => send({ error: String(e.message || e) }));
@@ -37,14 +54,16 @@ async function handle(msg, tab) {
 
   switch (msg.type) {
     case 'match': {
-      const list = matchEntries(await S.loadEntries(), pageUrl);
-      return { entries: list.map((e) => ({ id: e.id, username: e.username, host: hostOf(e.url) })) };
+      const all = matchEntries(await S.loadEntries(), pageUrl), list = all.filter((e) => safeToFill(e, pageUrl));
+      return { couleur: (await S.getSettings()).couleur, insecure: all.length > list.length, entries: list.map((e) => ({ id: e.id, username: e.username, host: hostOf(e.url) })) };
     }
     case 'cred': {
       const e = (await S.loadEntries()).find((x) => x.id === msg.id);
-      if (!e || !sameSite(e.url, pageUrl)) throw new Error('Identifiant non autorisé pour ce site.');
+      if (!e || !safeToFill(e, pageUrl)) throw new Error('Identifiant non autorisé pour ce site.');
       return { username: e.username, password: e.password };
     }
+    case 'generate':
+      return { password: generer((await S.getSettings()).gen) };
     case 'capture': {
       if (!msg.password || typeof msg.password !== 'string') return {};
       if ((await S.getSettings()).neverSave.includes(baseDomain(hostOf(pageUrl)))) return { skipped: true };

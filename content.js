@@ -49,6 +49,14 @@
     return out;
   }
 
+  // Page d'inscription ou de changement de mot de passe : le champ attend un nouveau mot de passe.
+  function newPwFields() {
+    const pws = pwFields();
+    const marked = pws.filter((f) => (f.getAttribute('autocomplete') || '').toLowerCase().includes('new-password'));
+    if (marked.length) return marked;
+    return pws.length === 2 ? pws : pws.length === 3 ? pws.slice(1) : [];
+  }
+
   function setValue(el, v) {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, v);
     el.dispatchEvent(new Event('input', { bubbles: true }));
@@ -69,29 +77,36 @@
   host.style.cssText = 'all:initial;position:fixed;inset:0;z-index:2147483647;pointer-events:none;';
   const root = host.attachShadow({ mode: 'closed' });
   root.innerHTML = `<style>
+    :host{--fond:#000;--accent:#fff;--sur:#000;--doux:#ababab}
+    :host([data-couleur=rose]){--fond:#42202f;--accent:#ffb3cd;--sur:#3a0a1e;--doux:#dcbecb}
+    :host([data-couleur=glace]){--fond:#15324f;--accent:#a5d8ff;--sur:#04233f;--doux:#b8cbdd}
+    :host([data-couleur=citron]){--fond:#3a3812;--accent:#f3e36b;--sur:#2b2700;--doux:#d3cfa8}
     *{box-sizing:border-box;font:14px/1.4 system-ui,-apple-system,sans-serif}
+    [hidden]{display:none!important}
     #layer{position:fixed;inset:0;pointer-events:none}
-    .ic{all:unset;position:fixed;left:0;top:0;width:22px;height:22px;border-radius:3px;background:#1f5f52;border:1px solid #fbf8f0;
+    .ic{all:unset;box-shadow:0 0 0 1px rgb(255 255 255/.35);position:fixed;left:0;top:0;width:22px;height:22px;border-radius:8px;background:var(--fond);
         display:grid;place-items:center;cursor:pointer;pointer-events:auto}
-    .ic.off{background:#5a5244}.ic:hover{background:#17493f}.ic:focus-visible{outline:2px solid #1f5f52;outline-offset:2px}
-    .ic svg{width:14px;height:14px;fill:#fbf8f0}
-    .ic b{position:absolute;top:-6px;right:-6px;min-width:15px;height:15px;border-radius:3px;background:#8a2b20;color:#fbf8f0;
-          font:700 10px/15px ui-monospace,Menlo,monospace;text-align:center;padding:0 3px}
-    .card{position:fixed;pointer-events:auto;background:#fbf8f0;color:#1d1a14;border:1px solid #1d1a14;border-radius:0;
-          box-shadow:3px 3px 0 rgb(29 26 20 / .28);padding:12px}
+    .ic.off{background:#5c6663}.ic svg{transition:scale .15s}.ic:hover svg{scale:1.2}.ic:focus-visible{outline:2px solid var(--fond);outline-offset:2px}
+    .ic svg{width:14px;height:14px;fill:var(--accent)}.ic.off svg{fill:#fff}
+    .ic b{position:absolute;top:-6px;right:-7px;min-width:15px;height:15px;border-radius:8px;background:var(--accent);color:var(--sur);
+          font:700 10px/15px system-ui,sans-serif;text-align:center;padding:0 4px}
+    .card{position:fixed;pointer-events:auto;background:color-mix(in srgb,var(--fond),transparent 10%);color:#f4f4f4;border-radius:22px;
+          -webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);
+          box-shadow:inset 0 0 0 1px rgb(255 255 255/.16),inset 0 1px 0 rgb(255 255 255/.24),0 10px 30px rgb(0 0 0/.3);padding:16px}
     #menu{min-width:260px;max-width:min(380px,92vw);padding:6px}
-    #menu .hd{padding:6px 8px;font:italic 500 13px/1.2 "Iowan Old Style","Source Serif 4","Noto Serif",Georgia,serif;color:#5a5244}
-    .it{all:unset;box-sizing:border-box;display:block;width:100%;padding:8px 10px;border-bottom:1px solid #d6ccb6;cursor:pointer;font:14px/1.35 system-ui,sans-serif}
-    .it:hover{background:#e9e1cf}.it:focus-visible{background:#e9e1cf;outline:2px solid #1f5f52;outline-offset:-2px}
-    .it small{display:block;color:#5a5244;font:12px/1.3 ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
-    .it.sub{color:#5a5244;font-size:13px;border-bottom:0}
-    #toast{top:16px;right:16px;width:min(340px,92vw)}
-    #toast .t{font:500 16px/1.25 "Iowan Old Style","Source Serif 4","Noto Serif",Georgia,serif;margin-bottom:4px}
-    #toast .m{color:#5a5244;font-size:13px;margin-bottom:12px;overflow-wrap:anywhere}
-    .row{display:flex;gap:8px}
-    .row .it{text-align:center;border:1px solid #8a7f6b;border-radius:3px;padding:7px 10px}
-    .row .it.pri{background:#1f5f52;border-color:#1f5f52;color:#fbf8f0;font-weight:600}
-    .row .it.pri:hover{background:#17493f}
+    #menu .hd{padding:8px 12px 6px;font-size:13px;color:var(--doux)}
+    .it{all:unset;box-sizing:border-box;display:block;width:100%;padding:9px 12px;border-radius:16px;cursor:pointer;font:600 14px/1.35 system-ui,sans-serif;transition:background-color .12s}
+    .it:hover,.it:focus-visible{background:rgb(255 255 255/.14)}.it:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+    .it small{display:block;color:var(--doux);font:400 12.5px/1.35 system-ui,sans-serif;overflow-wrap:anywhere}
+    .it.sub{color:var(--accent);font-size:13px}
+    #toast{top:16px;right:16px;width:min(350px,92vw)}
+    #toast .t{font:700 17px/1.25 system-ui,sans-serif;margin-bottom:4px}
+    #toast .m{color:var(--doux);font-size:13px;overflow-wrap:anywhere}
+    .row{display:flex;gap:8px}.row:not(:empty){margin-top:14px}
+    .row .it{text-align:center;padding:9px 10px;border-radius:13px;background:rgb(255 255 255/.1)}
+    .row .it:hover{background:rgb(255 255 255/.2)}
+    .row .it.pri{background:var(--accent);color:var(--sur)}
+    .row .it.pri:hover{background:color-mix(in srgb,var(--accent),var(--fond) 14%)}
     @media (prefers-reduced-motion:reduce){*{transition:none!important}}
   </style><div id="layer"></div><div id="menu" class="card" hidden></div><div id="toast" class="card" hidden></div>`;
   const layer = root.getElementById('layer');
@@ -104,13 +119,14 @@
   function mount() { if (!host.isConnected) document.documentElement.appendChild(host); }
 
   // ------------------------------------------------------------ état des identifiants du site
-  let state = { locked: false, entries: [] };
+  let state = { locked: false, insecure: false, entries: [] };
   let lastRefresh = 0;
   async function refresh(force) {
     if (!force && Date.now() - lastRefresh < 2000) return;
     lastRefresh = Date.now();
     const r = await send({ type: 'match' });
-    state = r.locked ? { locked: true, entries: [] } : { locked: false, entries: r.entries || [] };
+    state = r.locked ? { locked: true, entries: [] } : { locked: false, insecure: !!r.insecure, entries: r.entries || [] };
+    if (r.couleur) host.dataset.couleur = r.couleur;
     updateBadges();
   }
 
@@ -182,6 +198,8 @@
       const b = el('button', 'Déverrouiller le coffre', 'it');
       b.addEventListener('click', trusted(() => { send({ type: 'openvault' }); closeMenu(); }));
       menu.appendChild(b);
+    } else if (!state.entries.length && state.insecure) {
+      menu.appendChild(el('div', 'Cette page n\'est pas sécurisée (http). Ton identifiant est enregistré pour la version https : le coffre refuse de le donner ici.', 'hd'));
     } else if (!state.entries.length) {
       menu.appendChild(el('div', 'Aucun identifiant enregistré pour ce site. Connecte-toi : le coffre proposera de l\'ajouter.', 'hd'));
     } else {
@@ -196,6 +214,18 @@
         }));
         menu.appendChild(b);
       }
+    }
+    const fresh = newPwFields();
+    if (!state.locked && fresh.includes(field)) {
+      const g = el('button', '', 'it');
+      g.append('Créer un mot de passe solide', el('small', 'Avec tes réglages du générateur, puis proposé à l\'enregistrement'));
+      g.addEventListener('click', trusted(async () => {
+        const r = await send({ type: 'generate' });
+        closeMenu();
+        if (r.password) for (const f of fresh) setValue(f, r.password);
+        field.focus();
+      }));
+      menu.appendChild(g);
     }
     const open = el('button', 'Ouvrir le coffre', 'it sub');
     open.addEventListener('click', trusted(() => { send({ type: 'openvault' }); closeMenu(); }));

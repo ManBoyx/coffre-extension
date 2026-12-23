@@ -1,13 +1,14 @@
 // Test de bout en bout dans un vrai Helium sans fenêtre (profil jetable), avec de vrais clics (CDP).
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const BIN = process.env.HELIUM || '/opt/helium/helium';
+const BIN = process.env.HELIUM || '/opt/helium-browser-bin/helium';
 const PORT = 9333, SITE_PORT = 8765;
 const profile = mkdtempSync(join(tmpdir(), 'coffre-test-'));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -51,9 +52,11 @@ async function open(url) {
   return { targetId, sessionId, ev: async (expr) => (await cdp('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true }, sessionId)).result.value };
 }
 
+// L'identifiant d'une extension non empaquetée vient de son dossier : on ne risque pas d'attraper une extension interne du navigateur.
+const attendu = [...createHash('sha256').update(root.replace(/\/$/, '')).digest('hex').slice(0, 32)].map((c) => String.fromCharCode(97 + parseInt(c, 16))).join('');
 const extId = await until(async () => {
   const { targetInfos } = await cdp('Target.getTargets');
-  const sw = targetInfos.find((t) => t.type === 'service_worker' && t.url.includes('background.js'));
+  const sw = targetInfos.find((t) => t.type === 'service_worker' && t.url.includes(attendu));
   return sw && new URL(sw.url).host;
 }, 'extension chargée (service worker)');
 console.log('ext id:', extId);
@@ -198,6 +201,37 @@ await t('« Jamais » depuis la fenêtre d\'ajout', async () => {
   await click(p5, await find(p5, (n) => n.nodeName === 'BUTTON' && textOf(n) === 'Jamais', 'bouton Jamais', 20000));
   const nv = await until(async () => vault.ev(`(async()=>{const S=await import('./lib/store.js');return (await S.getSettings()).neverSave.join()})()`), 'site ignoré');
   assert.equal(nv, '127.0.0.1');
+});
+
+await t('contrôle : ouvre la liste, puis la fiche choisie', async () => {
+  await vault.ev(`(async()=>{const S=await import('./lib/store.js');const V=await import('./lib/vault.js');
+    const e=await S.loadEntries();const p=V.randomPassword(16);
+    e.push(V.newEntry({name:'Un',url:'https://un.fr',username:'x1',password:p}),V.newEntry({name:'Deux',url:'https://deux.fr',username:'x2',password:p}));await S.saveEntries(e)})()`);
+  await until(async () => (await vault.ev(`document.querySelectorAll('#list .item').length`)) >= 6, 'liste à jour');
+  await vault.ev(`document.getElementById('audit').click()`);
+  assert.equal(await vault.ev(`document.querySelector('#folio h2').textContent`), 'Contrôle');
+  assert.ok((await vault.ev(`[...document.querySelectorAll('.audit-title')].map(x=>x.textContent).join()`)).includes('Réutilisés'));
+  await vault.ev(`[...document.querySelectorAll('.audit-list .item')].find(b=>b.textContent.includes('Deux')).click()`);
+  assert.equal(await vault.ev(`document.querySelector('#folio h2').textContent`), 'Deux');
+});
+
+await t('copie automatique : une fiche supprimée se récupère', async () => {
+  await vault.ev(`(async()=>{const S=await import('./lib/store.js');const {copies=[]}=await chrome.storage.local.get('copies');
+    await chrome.storage.local.set({copies:copies.map(c=>({...c,ts:c.ts-2*864e5}))});await S.saveEntries((await S.loadEntries()).filter(e=>e.username!=='x1'))})()`);
+  await vault.ev(`document.getElementById('settings').click()`);
+  await until(async () => vault.ev(`document.getElementById('sdlg').open`), 'réglages');
+  await vault.ev(`document.getElementById('s-copy').click()`);
+  assert.ok(await until(async () => vault.ev(`(async()=>{const S=await import('./lib/store.js');return (await S.loadEntries()).some(e=>e.username==='x1')})()`), 'fiche récupérée'));
+  await vault.ev(`document.getElementById('s-close').click()`);
+});
+
+await t('presse-papiers vidé par le document caché', async () => {
+  await cdp('Browser.grantPermissions', { permissions: ['clipboardReadWrite'], origin: `chrome-extension://${extId}` });
+  await cdp('Page.bringToFront', {}, vault.sessionId);
+  await vault.ev(`navigator.clipboard.writeText('a-effacer')`);
+  assert.equal(await vault.ev(`navigator.clipboard.readText()`), 'a-effacer');
+  await vault.ev(`chrome.alarms.create('clip', { when: Date.now() + 300 })`);
+  assert.equal(await until(async () => ((await vault.ev(`navigator.clipboard.readText()`)) === '' ? 'vide' : null), 'presse-papiers vide', 45000), 'vide');
 });
 
 console.log(`\n${n} tests navigateur OK`);

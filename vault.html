@@ -3,15 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light dark">
+  <meta name="color-scheme" content="dark">
   <title>Coffre</title>
   <link rel="stylesheet" href="vault.css">
 </head>
 <body>
+  <div id="scene" class="scene" aria-hidden="true"></div>
   <main>
-    <section id="setup" class="gate" hidden>
+    <section id="setup" class="gate verre" hidden>
       <h1>Coffre</h1>
-      <p class="lede">Choisis un mot de passe maître. Il chiffre tout le registre et <strong>ne peut pas être récupéré</strong> s'il est perdu.</p>
+      <p class="lede">Choisis un mot de passe maître. Il chiffre toutes tes fiches et <strong>ne peut pas être récupéré</strong> s'il est perdu.</p>
       <label class="field">Mot de passe maître, 12 caractères minimum
         <input id="m1" type="password" autocomplete="new-password">
       </label>
@@ -22,9 +23,9 @@
       <div class="actions"><button id="create" class="primary">Créer le coffre</button></div>
     </section>
 
-    <section id="locked" class="gate" hidden>
+    <section id="locked" class="gate verre" hidden>
       <h1>Coffre</h1>
-      <p class="lede">Le registre est fermé.</p>
+      <p class="lede">Le coffre est verrouillé.</p>
       <label class="field">Mot de passe maître
         <input id="mu" type="password" autocomplete="current-password">
       </label>
@@ -33,30 +34,31 @@
     </section>
 
     <section id="app" hidden>
-      <header class="top">
-        <div class="title">
-          <h1>Coffre</h1>
-          <p id="count" class="muted" aria-live="polite"></p>
-        </div>
-        <nav class="tools" aria-label="Actions du coffre">
-          <button id="add" class="primary">Nouvelle fiche</button>
-          <button id="import">Importer un CSV</button>
-          <button id="settings">Réglages</button>
-          <button id="lock">Verrouiller</button>
-        </nav>
-        <input id="file" type="file" accept=".csv,text/csv" hidden>
-      </header>
-
       <div id="ledger" class="ledger" data-view="list" aria-busy="true">
-        <aside class="index" aria-label="Index des fiches">
+        <aside class="index verre" aria-label="Fiches">
+          <div class="title">
+            <h1>Coffre</h1>
+            <p id="count" class="muted" aria-live="polite"></p>
+          </div>
           <div class="search">
             <label class="sr" for="q">Rechercher une fiche</label>
-            <input id="q" type="search" placeholder="Rechercher un site ou un identifiant" autocomplete="off" spellcheck="false">
+            <input id="q" type="search" placeholder="Rechercher" autocomplete="off" spellcheck="false">
           </div>
           <div id="list" class="list"></div>
+          <button id="add" class="primary">Nouvelle fiche</button>
         </aside>
 
-        <section id="folio" class="folio" aria-label="Fiche ouverte"></section>
+        <div class="droite">
+          <nav class="tools verre" aria-label="Actions du coffre">
+            <button id="gen">Générateur</button>
+            <button id="audit">Contrôle</button>
+            <button id="import">Importer</button>
+            <button id="settings">Réglages</button>
+            <button id="lock">Verrouiller</button>
+          </nav>
+          <section id="folio" class="folio" aria-label="Fiche ouverte"></section>
+        </div>
+        <input id="file" type="file" accept=".csv,text/csv" hidden>
       </div>
     </section>
 
@@ -82,10 +84,12 @@
           <button type="button" id="f-show">Afficher</button>
           <button type="button" id="f-gen">Générer</button>
         </div>
+        <div id="f-generateur" hidden></div>
       </div>
       <label class="field">Note
         <textarea id="f-note" rows="3"></textarea>
       </label>
+      <p id="f-msg" class="err" role="alert"></p>
       <div class="actions">
         <button type="button" id="f-cancel">Annuler</button>
         <button type="submit" class="primary">Enregistrer</button>
@@ -95,6 +99,17 @@
 
   <dialog id="sdlg" aria-labelledby="stitle">
     <h2 id="stitle">Réglages</h2>
+
+    <section class="block">
+      <h3>Apparence</h3>
+      <div class="couleurs" role="radiogroup" aria-label="Couleur du coffre">
+        <label><input type="radio" name="couleur" value="noir"><span>Noir</span></label>
+        <label><input type="radio" name="couleur" value="rose"><span>Rose</span></label>
+        <label><input type="radio" name="couleur" value="glace"><span>Glace</span></label>
+        <label><input type="radio" name="couleur" value="citron"><span>Citron</span></label>
+      </div>
+      <label class="check"><input id="s-verre" type="checkbox">Verre liquide</label>
+    </section>
 
     <section class="block">
       <h3>Verrouillage</h3>
@@ -127,6 +142,10 @@
       </label>
       <div class="actions left"><button id="s-restore">Choisir un fichier de sauvegarde</button></div>
       <input id="s-rfile" type="file" accept=".json,application/json" hidden>
+      <label class="field">Copies automatiques, chiffrées, gardées dans l'extension
+        <select id="s-copies"></select>
+      </label>
+      <div class="actions left"><button id="s-copy">Récupérer les fiches manquantes</button></div>
       <div class="actions left"><button id="s-csv" class="danger">Exporter en CSV (mots de passe en clair)</button></div>
     </section>
 

@@ -1,5 +1,8 @@
 import * as S from './lib/store.js';
-import { entriesFromCSV, hostOf, mergeEntries, newEntry, randomPassword, toCSV } from './lib/vault.js';
+import { audit, entriesFromCSV, hostOf, mergeEntries, newEntry, toCSV } from './lib/vault.js';
+import { LETTRES, creerCadran } from './cadran.js';
+import { colorer, creerGenerateur } from './generateur.js';
+import { reglerVerre, suivreVerre } from './verre.js';
 
 const $ = (id) => document.getElementById(id);
 const panels = ['setup', 'locked', 'app'];
@@ -9,6 +12,9 @@ let editing = null;      // fiche en cours d'édition (null = nouvelle)
 let selectedId = null;   // fiche ouverte dans le registre
 let revealed = false;    // mot de passe affiché dans la fiche ouverte
 let confirmDelete = false;
+let panneau = 'fiche';    // colonne de droite : 'fiche', 'controle' ou 'generateur'
+let reglages = {};
+let genFiche = null;      // générateur de la fenêtre d'édition
 let msgTimer = 0;
 
 function msg(text, err = false) {
@@ -33,10 +39,31 @@ const initial = (s) => {
   return /[A-Z]/.test(c) ? c : '#';
 };
 
+// ---------------------------------------------------------------- décor
+const cadran = creerCadran($('scene'), (l) => {
+  if ($('app').hidden) return;
+  const titre = [...$('list').querySelectorAll('.letter')].find((h) => h.textContent === l);
+  if (!titre) return;
+  cadran.viser(l);
+  if (mobile.matches) $('ledger').dataset.view = 'list';
+  titre.scrollIntoView({ block: 'start', behavior: calme.matches ? 'auto' : 'smooth' });
+  titre.nextElementSibling.querySelector('.item').focus({ preventScroll: true });
+});
+const calme = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+function apparence() {
+  document.documentElement.dataset.couleur = reglages.couleur;
+  reglerVerre(reglages.verre);
+}
+
 async function route() {
-  const st = await S.getState();
+  const [st, s] = await Promise.all([S.getState(), S.getSettings()]);
+  reglages = s;
+  apparence();
   const show = !st.exists ? 'setup' : st.unlocked ? 'app' : 'locked';
   for (const p of panels) $(p).hidden = p !== show;
+  document.body.dataset.etat = show === 'app' ? 'ouvert' : 'ferme';
+  suivreVerre();
   if (show === 'app') {
     $('ledger').setAttribute('aria-busy', 'true');
     try {
@@ -52,7 +79,15 @@ async function route() {
   }
   entries = [];
   selectedId = null;
-  const s = await S.getSettings();
+  panneau = 'fiche';
+  // Rien de déchiffré ne doit rester affiché dans la page une fois le coffre verrouillé.
+  $('list').replaceChildren();
+  $('folio').replaceChildren();
+  $('dlg').close();
+  $('sdlg').close();
+  $('f-pass').value = '';
+  cadran.lacher();
+  cadran.presentes(new Set(LETTRES));
   $('stay-unlock').checked = $('stay-setup').checked = s.stayUnlocked;
   (show === 'setup' ? $('m1') : $('mu')).focus();
 }
@@ -71,6 +106,7 @@ function render() {
   $('count').textContent = q
     ? `${list.length} sur ${plural(entries.length, 'fiche', 'fiches')}`
     : plural(entries.length, 'fiche', 'fiches');
+  cadran.presentes(new Set(list.map((e) => initial(label(e)))));
   renderList(list, q);
   renderFolio();
 }
@@ -125,6 +161,7 @@ function renderList(list, q) {
 
 function select(id) {
   selectedId = id;
+  panneau = 'fiche';
   revealed = false;
   confirmDelete = false;
   for (const b of $('list').querySelectorAll('.item')) b.setAttribute('aria-current', String(b.dataset.id === id));
@@ -142,8 +179,9 @@ function showList() {
 async function copy(text, what, clearAfter) {
   try {
     await navigator.clipboard.writeText(text);
-    msg(clearAfter ? `${what} copié. Il sera effacé du presse-papiers dans 30 secondes.` : `${what} copié.`);
-    if (clearAfter) setTimeout(() => navigator.clipboard.writeText('').catch(() => {}), 30000);
+    // L'effacement est confié au service de fond : il marche même si cet onglet est fermé ou en arrière-plan.
+    const planned = clearAfter && (await chrome.runtime.sendMessage({ type: 'clear-clipboard-soon' }).catch(() => null))?.ok;
+    msg(planned ? `${what} copié. Il sera effacé du presse-papiers dans 30 secondes.` : clearAfter ? `${what} copié. Pense à vider ton presse-papiers.` : `${what} copié.`);
   } catch {
     msg('Copie refusée par le navigateur.', true);
   }
@@ -166,31 +204,40 @@ function plainBtn(text, fn, extra = '') {
   return b;
 }
 
+function retour() {
+  const back = el('button', 'back', 'Retour à la liste');
+  back.type = 'button';
+  back.addEventListener('click', showList);
+  return back;
+}
+
 function renderFolio() {
   const box = $('folio');
+  if (panneau === 'generateur' && box.querySelector('.gen')) return; // ne pas changer un mot de passe sous les yeux
   box.replaceChildren();
+  $('audit').setAttribute('aria-pressed', String(panneau === 'controle'));
+  $('gen').setAttribute('aria-pressed', String(panneau === 'generateur'));
+  if (panneau === 'controle') renderAudit(box);
+  else if (panneau === 'generateur') renderGenerateur(box);
+  else renderFiche(box);
+  suivreVerre();
+}
+
+function renderFiche(box) {
   const e = entries.find((x) => x.id === selectedId);
   if (!e) {
     selectedId = null;
-    const blank = el('div', 'blank');
-    blank.append(el('h2', null, 'Aucune fiche ouverte'));
-    blank.append(el('p', null, 'Choisis une fiche dans l\'index pour voir son identifiant et son mot de passe.'));
-    const tips = el('ul');
-    const t1 = el('li'); t1.append(kbd('/'), ' place le curseur dans la recherche.');
-    const t2 = el('li'); t2.append(kbd('↓'), ' et ', kbd('↑'), ' parcourent l\'index.');
-    const t3 = el('li'); t3.append('Sur un site, la clé qui apparaît dans le champ remplit sans autre action.');
-    tips.append(t1, t2, t3);
-    blank.append(tips);
+    cadran.lacher();
+    if (!entries.length) return;
+    const blank = el('p', 'blank verre');
+    blank.append('Choisis une fiche, ou clique sur une lettre du cadran. ', kbd('/'), ' pour chercher.');
     box.append(blank);
     return;
   }
+  cadran.viser(initial(label(e)));
+  box.append(retour());
 
-  const back = el('button', 'back', 'Retour à l\'index');
-  back.type = 'button';
-  back.addEventListener('click', showList);
-  box.append(back);
-
-  const sheet = el('article', 'sheet');
+  const sheet = el('article', 'sheet verre');
   sheet.append(el('h2', null, label(e)));
   if (/^https?:\/\//i.test(e.url)) {
     const p = el('p', 'addr');
@@ -205,7 +252,8 @@ function renderFolio() {
   const rows = el('dl', 'rows');
   rows.append(row('Identifiant', e.username || 'aucun', 'val' + (e.username ? '' : ' muted'),
     e.username ? [plainBtn('Copier', () => copy(e.username, 'Identifiant', false))] : null).r);
-  const pw = row('Mot de passe', revealed ? e.password : '••••••••••••', 'val secret', null);
+  const pw = row('Mot de passe', revealed ? null : '••••••••••••', 'val secret', null);
+  if (revealed) pw.dd.append(...colorer(e.password));
   pw.r.querySelector('.acts').append(
     plainBtn(revealed ? 'Masquer' : 'Afficher', () => { revealed = !revealed; renderFolio(); }),
     plainBtn('Copier', () => copy(e.password, 'Mot de passe', true)));
@@ -236,6 +284,62 @@ function renderFolio() {
 }
 const kbd = (t) => el('kbd', null, t);
 
+function renderAudit(box) {
+  cadran.lacher();
+  const { reused, weak, plain, total } = audit(entries);
+  const sheet = el('article', 'sheet verre');
+  sheet.append(el('h2', null, 'Contrôle'));
+  sheet.append(el('p', 'addr muted', total
+    ? `${plural(total, 'fiche à revoir', 'fiches à revoir')} sur ${entries.length}. Le contrôle se fait sur cet ordinateur, rien n'est envoyé.`
+    : 'Aucun mot de passe réutilisé ni trop faible. Le contrôle se fait sur cet ordinateur, rien n\'est envoyé.'));
+  const line = (e, why) => {
+    const li = el('li'), b = el('button', 'item');
+    b.type = 'button';
+    b.append(el('span', 'site', label(e)), el('span', 'who', [e.username || 'sans identifiant', why].filter(Boolean).join(', ')));
+    b.addEventListener('click', () => { select(e.id); $('list').querySelector('.item[aria-current=true]')?.scrollIntoView({ block: 'nearest' }); });
+    li.append(b);
+    return li;
+  };
+  const part = (title, help, lists) => {
+    if (!lists.length) return;
+    sheet.append(el('h3', 'audit-title', title), el('p', 'muted small', help));
+    for (const items of lists) { const ul = el('ul', 'audit-list'); ul.append(...items); sheet.append(ul); }
+  };
+  part('Réutilisés', 'Si l\'un de ces sites est piraté, les autres comptes du même groupe le sont aussi.', reused.map((g) => g.map((e) => line(e))));
+  part('Trop faibles', 'À remplacer par un mot de passe généré.', weak.length ? [weak.map((x) => line(x.entry, x.why))] : []);
+  part('Adresse non sécurisée', 'Ces fiches sont en http. Passe l\'adresse en https si le site le permet.', plain.length ? [plain.map((e) => line(e))] : []);
+  box.append(retour(), sheet);
+}
+
+function renderGenerateur(box) {
+  cadran.lacher();
+  const sheet = el('article', 'sheet verre');
+  const g = creerGenerateur({ reglages: reglages.gen, auReglage: garderGen });
+  const acts = el('div', 'sheet-actions');
+  const bouton = (texte, cls, fn) => { const b = el('button', cls, texte); b.type = 'button'; b.addEventListener('click', fn); return b; };
+  acts.append(
+    bouton('Copier', 'primary', () => copy(g.valeur, 'Mot de passe', true)),
+    bouton('Nouveau', '', () => { g.nouveau(); cadran.tour(); }),
+    bouton('Créer une fiche avec', '', () => edit(null, g.valeur)));
+  sheet.append(el('h2', null, 'Générateur'), g.element);
+  g.element.querySelector('.gen-mdp').after(acts);
+  g.nouveau();
+  box.append(retour(), sheet);
+}
+async function garderGen(gen) { reglages.gen = gen; await S.setSettings({ gen }); }
+
+function basculer(vue) {
+  panneau = panneau === vue ? 'fiche' : vue;
+  selectedId = null;
+  for (const b of $('list').querySelectorAll('.item')) b.setAttribute('aria-current', 'false');
+  $('folio').replaceChildren();
+  renderFolio();
+  $('folio').scrollTop = 0;
+  $('ledger').dataset.view = panneau === 'fiche' ? 'list' : 'folio';
+}
+$('gen').addEventListener('click', () => basculer('generateur'));
+$('audit').addEventListener('click', () => basculer('controle'));
+
 async function removeEntry(id) {
   entries = (await S.loadEntries()).filter((x) => x.id !== id);
   await S.saveEntries(entries);
@@ -247,15 +351,17 @@ async function removeEntry(id) {
 }
 
 // ---------------------------------------------------------------- édition
-function edit(e) {
+function edit(e, motDePasse = '') {
   editing = e;
   $('dtitle').textContent = e ? 'Modifier la fiche' : 'Nouvelle fiche';
   $('f-name').value = e?.name || '';
   $('f-url').value = e?.url || '';
   $('f-user').value = e?.username || '';
-  $('f-pass').value = e?.password || '';
-  $('f-pass').type = 'password';
-  $('f-show').textContent = 'Afficher';
+  $('f-pass').value = e?.password || motDePasse;
+  $('f-pass').type = motDePasse ? 'text' : 'password';
+  $('f-show').textContent = motDePasse ? 'Masquer' : 'Afficher';
+  $('f-msg').textContent = '';
+  $('f-generateur').hidden = true;
   $('f-note').value = e?.note || '';
   $('dlg').showModal();
   $('f-name').focus();
@@ -265,12 +371,22 @@ $('f-show').addEventListener('click', () => {
   p.type = show ? 'text' : 'password';
   $('f-show').textContent = show ? 'Masquer' : 'Afficher';
 });
-$('f-gen').addEventListener('click', () => { $('f-pass').value = randomPassword(20); $('f-pass').type = 'text'; $('f-show').textContent = 'Masquer'; });
+$('f-gen').addEventListener('click', () => {
+  if ($('f-generateur').hidden) {
+    genFiche = creerGenerateur({
+      reglages: reglages.gen, auReglage: garderGen, avecResultat: false,
+      auMotDePasse: (p) => { $('f-pass').value = p; $('f-pass').type = 'text'; $('f-show').textContent = 'Masquer'; },
+    });
+    $('f-generateur').replaceChildren(genFiche.element);
+    $('f-generateur').hidden = false;
+  }
+  genFiche.nouveau();
+});
 $('f-cancel').addEventListener('click', () => $('dlg').close());
 $('form').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const f = { name: $('f-name').value, url: $('f-url').value, username: $('f-user').value, password: $('f-pass').value, note: $('f-note').value };
-  if (!f.password) return msg('Le mot de passe est vide.', true);
+  if (!f.password) { $('f-msg').textContent = 'Le mot de passe est vide.'; $('f-pass').focus(); return; }
   // relecture juste avant d'écrire : le coffre a pu changer ailleurs pendant l'édition
   entries = await S.loadEntries();
   const cur = editing && entries.find((x) => x.id === editing.id);
@@ -280,7 +396,7 @@ $('form').addEventListener('submit', async (ev) => {
   await S.saveEntries(entries);
   $('dlg').close();
   $('q').value = '';
-  selectedId = saved.id; revealed = false; confirmDelete = false;
+  selectedId = saved.id; panneau = 'fiche'; revealed = false; confirmDelete = false;
   render();
   $('ledger').dataset.view = 'folio';
   msg('Fiche enregistrée.');
@@ -308,13 +424,14 @@ async function doUnlock() {
     await S.unlock($('mu').value);
     $('mu').value = '';
     msg('');
+    cadran.tour();
     await route();
   } catch (e) { msg(e.message, true); $('mu').select(); }
 }
 $('unlock').addEventListener('click', doUnlock);
 $('mu').addEventListener('keydown', (e) => { if (e.key === 'Enter') doUnlock(); });
 
-$('lock').addEventListener('click', async () => { await S.lock(); msg('Coffre verrouillé.'); route(); });
+$('lock').addEventListener('click', async () => { await S.lock(); cadran.tour(-1); msg('Coffre verrouillé.'); route(); });
 
 // ---------------------------------------------------------------- recherche, clavier, import
 $('q').addEventListener('input', render);
@@ -374,18 +491,28 @@ function download(name, text, type) {
 const syncAuto = () => { $('s-auto').disabled = $('s-stay').checked; };
 
 async function openSettings() {
-  const s = await S.getSettings();
+  const [s, copies] = await Promise.all([S.getSettings(), S.listCopies()]);
+  for (const r of document.getElementsByName('couleur')) r.checked = r.value === s.couleur;
+  $('s-verre').checked = s.verre;
   $('s-stay').checked = s.stayUnlocked;
   $('s-auto').value = String(s.autolockMin);
   syncAuto();
   $('s-never').textContent = s.neverSave.length ? s.neverSave.join(', ') : 'Aucun site n\'est ignoré.';
   $('s-never-reset').hidden = !s.neverSave.length;
   for (const id of ['s-old', 's-new', 's-new2', 's-rpass']) $(id).value = '';
+  $('s-copies').replaceChildren(...(copies.length ? copies : ['']).map((t) => {
+    const o = el('option', null, t ? `Avant le ${new Date(t).toLocaleString('fr-FR', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}` : 'Aucune copie pour l\'instant');
+    o.value = t;
+    return o;
+  }));
+  $('s-copies').disabled = $('s-copy').disabled = !copies.length;
   resetCsvButton();
   smsg('');
   $('sdlg').showModal();
 }
 $('settings').addEventListener('click', openSettings);
+for (const r of document.getElementsByName('couleur')) r.addEventListener('change', () => { reglages.couleur = r.value; apparence(); S.setSettings({ couleur: r.value }); });
+$('s-verre').addEventListener('change', () => { reglages.verre = $('s-verre').checked; apparence(); S.setSettings({ verre: reglages.verre }); });
 $('s-close').addEventListener('click', () => $('sdlg').close());
 $('s-stay').addEventListener('change', async () => {
   syncAuto();
@@ -429,6 +556,17 @@ $('s-rfile').addEventListener('change', async () => {
     render();
     $('s-rpass').value = '';
     smsg(`${plural(added, 'fiche restaurée', 'fiches restaurées')}` + (dup ? `, ${plural(dup, 'déjà présente', 'déjà présentes')}` : '') + '.');
+  } catch (e) { smsg(e.message, true); }
+});
+
+$('s-copy').addEventListener('click', async () => {
+  try {
+    const { entries: merged, added } = mergeEntries(await S.loadEntries(), await S.readCopy(Number($('s-copies').value)));
+    if (!added) return smsg('Rien ne manque : toutes les fiches de cette copie sont déjà dans le coffre.');
+    entries = merged;
+    await S.saveEntries(entries);
+    render();
+    smsg(`${plural(added, 'fiche récupérée', 'fiches récupérées')}.`);
   } catch (e) { smsg(e.message, true); }
 });
 
